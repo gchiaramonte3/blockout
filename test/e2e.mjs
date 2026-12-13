@@ -194,6 +194,10 @@ try {
   await row.hover();
   await row.locator('.scenes-del').click();
   ok(await row.evaluate((el) => el.classList.contains('is-confirm')) && /doomed/.test(cli('saves')), 'the first trash click only arms the delete');
+  // the list redraws (an autosave's thumbnail) between the clicks: the delete stays armed
+  await fetch(`http://127.0.0.1:${PORT}/api/save/thumb?name=from-ui`, { method: 'POST', body: fs.readFileSync(path.join(dir, 'saved', 'from-ui.png')) });
+  await page.waitForTimeout(200);
+  ok(await row.evaluate((el) => el.classList.contains('is-confirm')), 'the delete stays armed when the list redraws');
   await row.locator('.scenes-del').click();
   await page.waitForTimeout(400);
   ok(!/doomed/.test(cli('saves')) && !(await page.locator('.scenes-row', { hasText: 'doomed' }).count()), 'the second click deletes the save and it leaves the list');
@@ -468,11 +472,12 @@ try {
   {
     const D = tlBefore.duration, ey = nb.y + await page.evaluate(() => window.canvas.timeline.yAt());
     await page.mouse.move(await nX(D) + 4, ey); await page.mouse.down();
-    await page.mouse.move(await nX(D * 1.25) + 4, ey, { steps: 4 }); await page.mouse.move(await nX(D * 1.5) + 4, ey, { steps: 4 }); await page.mouse.up();
-    await page.waitForFunction((D) => Math.abs(window.canvas.store.doc.timeline.duration - D * 1.5) < 0.15, D, { timeout: 3000 }).catch(() => {});
+    // (one drag reaches as far as the axis's headroom, a quarter past the end: drop and drag again for more)
+    await page.mouse.move(await nX(D * 1.1) + 4, ey, { steps: 4 }); await page.mouse.move(await nX(D * 1.2) + 4, ey, { steps: 4 }); await page.mouse.up();
+    await page.waitForFunction((D) => Math.abs(window.canvas.store.doc.timeline.duration - D * 1.2) < 0.15, D, { timeout: 3000 }).catch(() => {});
     const r = JSON.parse(cli('doc')).timeline, f = r.duration / D;
     const ts0 = tlBefore.keys.map((k) => k.t).sort((a, b) => a - b), ts1 = r.keys.map((k) => k.t).sort((a, b) => a - b);
-    ok(Math.abs(f - 1.5) < 0.1 && ts1.every((t, i) => Math.abs(t - ts0[i] * f) < 0.01), `dragging a shot's end retimes it, keys stretch (${D} → ${r.duration}s)`);
+    ok(Math.abs(f - 1.2) < 0.1 && ts1.every((t, i) => Math.abs(t - ts0[i] * f) < 0.01), `dragging a shot's end retimes it, keys stretch (${D} → ${r.duration}s)`);
     cli('undo');
     ok(JSON.parse(cli('doc')).timeline.duration === D, 'undo restores the shot length');
   }
@@ -1158,8 +1163,17 @@ try {
   ok(added[4] < 0.5 && added[5] > 0.5, 'clicking the curve adds a point and drags it');
   ok(/custom · 1 point/.test(await page.locator('.curve-name').textContent()), 'the editor names the points');
   const px = cbox.x + 18 + added[4] * (cbox.width - 28);
-  const py = await scan(px, 'grab');
-  await page.mouse.dblclick(px, py + 3);
+  // the point's handles can be grabbed in this column too, but the point (right on it) has the longest run
+  const py = await page.evaluate(([px, top]) => {
+    const cv = document.querySelector('.curve-canvas');
+    let best = null, run = null;
+    for (let y = top + 2; y < top + 182; y++) {
+      cv.dispatchEvent(new PointerEvent('pointermove', { clientX: px, clientY: y, bubbles: true }));
+      if (cv.style.cursor === 'grab') { run ??= { a: y, b: y }; run.b = y; if (!best || run.b - run.a > best.b - best.a) best = { ...run }; } else run = null;
+    }
+    return best && (best.a + best.b) / 2;
+  }, [px, cbox.y]);
+  await page.mouse.dblclick(px, py);
   await page.waitForFunction(() => { const e = [...window.canvas.store.doc.timeline.keys].sort((a, b) => a.t - b.t)[0].ease; return !Array.isArray(e) || e.length === 4; });
   ok(true, 'double-clicking a point removes it');
   // copy this segment (curve + shudder), paste onto the next one; Apply to all asks first; a click away closes it
@@ -1373,7 +1387,9 @@ try {
   ok(cap1 && Math.abs(cap1.camera.position[0] - 5) < 0.05 && Math.abs(cap1.camera.position[2] - 5) < 0.05, `Capture mid-glide uses the agent's still camera (${cap1?.camera.position.join(',')})`);
   ok((await fetch(`http://127.0.0.1:${PORT}/images/${cap1.file}`)).status === 200, 'the capture image is served');
   // Capture puts the frame straight in the image prompt, as the layout
-  await page.waitForSelector(`.imgc-ref[data-file="${cap1.file}"]`, { timeout: 3000 });
+  // (the chat slides over to the image prompt: wait for it to settle)
+  await page.waitForSelector(`.imgc-ref[data-file="${cap1.file}"] .imgc-layout`, { state: 'visible', timeout: 3000 }).catch(() => {});
+  await page.waitForSelector('.chat-image-slot', { state: 'visible', timeout: 3000 }).catch(() => {});
   ok(await page.locator('.imgc-ref').count() === 1 && await page.isVisible('.imgc-ref .imgc-layout') && await page.isVisible('.chat-image-slot'), 'Capture puts the frame in the image prompt as the layout');
   ok(await page.locator('#imagedock .imgd-take').count() === 0, 'the dock has no strip of thumbnails');
   // a photo added after it goes after it: the frame keeps the layout place
@@ -1455,6 +1471,10 @@ try {
   const end = await page.evaluate(() => window.canvas.store.state.view);
   ok(back.view === "free" && back.gliding && end === "shot", `leaving image mode glides back to the shot camera, then the shot view takes over (${JSON.stringify(back)} → ${end})`);
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+} catch (e) {
+  // a step that threw (usually a wait that timed out) ends the run: say where, after the checks so far
+  failures++;
+  console.log(`FAIL the run stopped: ${e.message.split('\n')[0]}\n${(e.stack || '').split('\n').find((l) => l.includes('e2e.mjs')) || ''}`);
 } finally {
   await browser.close();
   server.kill();

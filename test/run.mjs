@@ -1305,6 +1305,36 @@ test('glbInfo reads clip lengths and height from a GLB without loading it', asyn
   assert.equal(glbInfo(Buffer.from('not a glb at all, honestly')), null);
 });
 
+test('glbInfo measures height as three.js shows it: node transforms and skins applied', async () => {
+  const { glbInfo } = await import('../server/index.mjs');
+  // a GLB with a JSON chunk and an optional BIN chunk (inverse bind matrices)
+  const glb = (gltf, binFloats) => {
+    const chunk = (type, data, fill) => { const d = Buffer.concat([data, Buffer.alloc((4 - (data.length % 4)) % 4, fill)]); const h = Buffer.alloc(8); h.writeUInt32LE(d.length, 0); h.writeUInt32LE(type, 4); return Buffer.concat([h, d]); };
+    const parts = [chunk(0x4e4f534a, Buffer.from(JSON.stringify({ asset: { version: '2.0' }, ...gltf })), 0x20)];
+    if (binFloats) parts.push(chunk(0x004e4942, Buffer.from(new Float32Array(binFloats).buffer), 0));
+    const body = Buffer.concat(parts), head = Buffer.alloc(12);
+    head.write('glTF', 0, 'latin1'); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + body.length, 8);
+    return Buffer.concat([head, body]);
+  };
+  const cm = { accessors: [{ type: 'VEC3', count: 3, min: [-20, 0, -10], max: [20, 170, 10] }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }] };
+  // authored in centimetres under an armature scaled 0.01 (Mixamo, Blender FBX exports)
+  assert.equal(glbInfo(glb({ ...cm, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ scale: [0.01, 0.01, 0.01], children: [1] }, { mesh: 0, translation: [0, 0, 0] }] })).height, 1.7);
+  // Z-up, turned upright by its root node (-90° about x)
+  const zUp = { accessors: [{ type: 'VEC3', count: 3, min: [-0.2, -0.1, 0], max: [0.2, 0.1, 1.7] }], meshes: cm.meshes };
+  assert.equal(glbInfo(glb({ ...zUp, scenes: [{ nodes: [0] }], nodes: [{ rotation: [-Math.SQRT1_2, 0, 0, Math.SQRT1_2], mesh: 0 }] })).height, 1.7);
+  // skinned: the mesh node's own transform is ignored; joints × inverse bind matrices place it
+  const ibm = [...[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -100, 0, 1], ...[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -150, 0, 1]];
+  const skinned = {
+    ...cm, scenes: [{ nodes: [0, 3] }],
+    nodes: [{ scale: [0.01, 0.01, 0.01], children: [1] }, { translation: [0, 100, 0], children: [2] }, { translation: [0, 50, 0] }, { mesh: 0, skin: 0, scale: [5, 5, 5] }],
+    skins: [{ joints: [1, 2], inverseBindMatrices: 1 }],
+    accessors: [...cm.accessors, { bufferView: 0, componentType: 5126, count: 2, type: 'MAT4' }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 128 }], buffers: [{ byteLength: 128 }],
+  };
+  assert.equal(glbInfo(glb(skinned, ibm)).height, 1.7);
+  assert.equal(glbInfo(glb(cm)).height, 170); // no nodes: as authored
+});
+
 test('canvas import uploads a GLB to models/, adds a model and --fit sets the shot length', async () => {
   const os = await import('node:os');
   const { spawn, execFileSync } = await import('node:child_process');
@@ -1475,4 +1505,45 @@ test('high detail: a Review card per prompt, and the final reply waits for writt
     await cli('say', 'Moved');
     assert.equal(log().filter((m) => m.kind === 'progress').length, cards);
   } finally { tab.destroy(); srv.kill(); }
+});
+
+test('the server only answers its own tab and the CLI: cross-site requests and foreign hosts are refused', async () => {
+  const os = await import('node:os');
+  const { spawn } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-origin-'));
+  const port = 5387;
+  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${port}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  // raw requests, so the test sets Host, Origin and Sec-Fetch-Site exactly as a browser would
+  const req = (method, route, headers = {}, body) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path: route, headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+      let s = ''; res.on('data', (d) => (s += d)); res.on('end', () => resolve({ status: res.statusCode, body: s }));
+    });
+    r.on('error', reject); r.end(body);
+  });
+  const prompt = JSON.stringify({ text: 'run something' });
+  try {
+    // a page on another site posting a prompt for the agent (text/plain needs no CORS preflight)
+    let r = await req('POST', '/api/prompt', { origin: 'https://evil.example', 'content-type': 'text/plain', 'sec-fetch-site': 'cross-site' }, prompt);
+    assert.equal(r.status, 403); assert.match(r.body, /cross-origin/);
+    r = await req('POST', '/api/prompt', { 'sec-fetch-site': 'same-site' }, prompt); // another port on localhost
+    assert.equal(r.status, 403);
+    r = await req('POST', '/api/prompt', { origin: 'null' }, prompt); // a sandboxed frame or a file:// page
+    assert.equal(r.status, 403);
+    // DNS rebinding: the browser thinks it is talking to evil.example
+    r = await req('GET', '/api/doc', { host: `evil.example:${port}` });
+    assert.equal(r.status, 403); assert.match(r.body, /unknown host/);
+    r = await req('GET', '/api/events', { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+    assert.equal(r.status, 403);
+    // a link from elsewhere may still open the app page itself
+    assert.equal((await req('GET', '/', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' })).status, 200);
+    // the app's own requests, by IP or by name
+    r = await req('POST', '/api/prompt', { origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }, prompt);
+    assert.equal(r.status, 200);
+    r = await req('GET', '/api/doc', { host: `localhost:${port}`, origin: `http://localhost:${port}`, 'sec-fetch-site': 'same-origin' });
+    assert.equal(r.status, 200);
+    // the CLI (no Origin)
+    const ok = await (await fetch(`http://127.0.0.1:${port}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'add', type: 'box' }) })).json();
+    assert.equal(ok.ok, true);
+  } finally { srv.kill(); }
 });

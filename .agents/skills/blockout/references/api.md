@@ -270,6 +270,9 @@ for a request count as a running job, so the Stop hook holds the session until e
 
 ## HTTP
 
+The server answers only its own tab and the CLI: a request from another web page (an `Origin` or
+`Sec-Fetch-Site` that is not this server) or for another host name (DNS rebinding) gets `403`.
+
 | method + path | body / query | returns |
 |---|---|---|
 | `GET /api/doc` | | `{ rev, doc }` |

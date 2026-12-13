@@ -60,23 +60,83 @@ const MIME = {
 };
 
 /**
- * What a GLB holds, read from its JSON chunk without loading it: clip names and lengths, and the height of its
- * meshes above the origin (their bind pose; node transforms are not applied). Null if it is not a GLB.
+ * What a GLB holds, read from its chunks without loading it: clip names and lengths, and the height of its meshes
+ * above the origin as three.js shows them: node transforms applied (an armature scaled 0.01, a Z-up root turned
+ * upright), and skinned meshes placed by their joints. Null if it is not a GLB.
  */
 export function glbInfo(buf) {
   if (buf.length < 20 || buf.toString('latin1', 0, 4) !== 'glTF' || buf.readUInt32LE(16) !== 0x4e4f534a) return null;
-  const j = JSON.parse(buf.toString('utf8', 20, 20 + buf.readUInt32LE(12)));
-  const acc = j.accessors || [];
+  const jsonLen = buf.readUInt32LE(12);
+  const j = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen));
+  const at = 20 + jsonLen;
+  const bin = buf.length >= at + 8 && buf.readUInt32LE(at + 4) === 0x004e4942 ? buf.subarray(at + 8, at + 8 + buf.readUInt32LE(at)) : null;
+  const acc = j.accessors || [], nodes = j.nodes || [];
   const clips = (j.animations || []).map((a, i) => ({
     name: a.name || `clip ${i + 1}`,
     length: Math.round(Math.max(0, ...a.samplers.map((s) => acc[s.input]?.max?.[0] ?? 0)) * 1000) / 1000,
   }));
+  // world matrices (column-major 4x4, as glTF stores them) of the nodes in the default scene
+  const world = new Map();
+  const walk = (i, parent, depth) => {
+    const n = nodes[i];
+    if (!n || world.has(i) || depth > 256) return;
+    const m = mul(parent, Array.isArray(n.matrix) && n.matrix.length === 16 ? n.matrix : trs(n.translation, n.rotation, n.scale));
+    world.set(i, m);
+    for (const c of n.children || []) walk(c, m, depth + 1);
+  };
+  const scene = j.scenes?.[j.scene ?? 0];
+  const roots = scene?.nodes || nodes.map((_, i) => i).filter((i) => !nodes.some((n) => n.children?.includes(i)));
+  for (const r of roots) walk(r, IDENTITY, 0);
+  // a file with no nodes placing its meshes is measured as authored
+  const placed = [...world].filter(([i]) => nodes[i].mesh != null).map(([i, m]) => ({ mesh: nodes[i].mesh, m: skinMatrix(j, nodes[i].skin, world, acc, bin) || m }));
+  if (!placed.length) (j.meshes || []).forEach((_, mesh) => placed.push({ mesh, m: IDENTITY }));
   let top = null;
-  for (const m of j.meshes || []) for (const p of m.primitives || []) {
-    const y = acc[p.attributes?.POSITION]?.max?.[1];
-    if (Number.isFinite(y)) top = Math.max(top ?? y, y);
+  for (const { mesh, m } of placed) for (const p of j.meshes?.[mesh]?.primitives || []) {
+    const a = acc[p.attributes?.POSITION];
+    if (!a?.min || !a?.max) continue;
+    for (const x of [a.min[0], a.max[0]]) for (const y of [a.min[1], a.max[1]]) for (const z of [a.min[2], a.max[2]]) {
+      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      if (Number.isFinite(wy)) top = Math.max(top ?? wy, wy);
+    }
   }
   return { clips, height: top == null ? null : Math.round(top * 1000) / 1000, meshes: (j.meshes || []).length, skins: (j.skins || []).length };
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+function trs(t = [0, 0, 0], q = [0, 0, 0, 1], s = [1, 1, 1]) {
+  const [x, y, z, w] = q;
+  return [
+    (1 - 2 * (y * y + z * z)) * s[0], 2 * (x * y + z * w) * s[0], 2 * (x * z - y * w) * s[0], 0,
+    2 * (x * y - z * w) * s[1], (1 - 2 * (x * x + z * z)) * s[1], 2 * (y * z + x * w) * s[1], 0,
+    2 * (x * z + y * w) * s[2], 2 * (y * z - x * w) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0,
+    t[0], t[1], t[2], 1,
+  ];
+}
+/** Where a skinned mesh's vertices land in its rest pose: joint world × inverse bind matrix. A skinned mesh
+ *  ignores its own node's transform. The joints usually agree; when they don't, the most common one wins. */
+function skinMatrix(j, skinIdx, world, acc, bin) {
+  const skin = j.skins?.[skinIdx];
+  if (!skin?.joints?.length) return null;
+  const a = acc[skin.inverseBindMatrices], bv = a && j.bufferViews?.[a.bufferView];
+  const ibm = (k) => {
+    if (!bin || !bv || a.componentType !== 5126 || (bv.buffer ?? 0) !== 0) return IDENTITY;
+    const off = (bv.byteOffset || 0) + (a.byteOffset || 0) + k * (bv.byteStride || 64);
+    if (off + 64 > bin.length) return IDENTITY;
+    return Array.from({ length: 16 }, (_, i) => bin.readFloatLE(off + i * 4));
+  };
+  const votes = new Map();
+  skin.joints.forEach((jn, k) => {
+    const w = world.get(jn); if (!w) return;
+    const m = mul(w, ibm(k)), key = m.map((v) => v.toFixed(3)).join();
+    const e = votes.get(key) || { m, n: 0 }; e.n++; votes.set(key, e);
+  });
+  let best = null; for (const e of votes.values()) if (!best || e.n > best.n) best = e;
+  return best?.m || null;
 }
 
 export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = false } = {}) {
@@ -973,8 +1033,29 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     },
   };
 
+  // Only this machine's own tab and CLI may drive the server. A web page open in the same browser can send
+  // requests to 127.0.0.1 too (a prompt the agent would act on, scene edits, keys), and DNS rebinding can make
+  // a site look same-origin; so: the Host must be this server, and a browser request must come from its own page.
+  const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+  const loopbackOnly = LOOPBACK.has(host);
+  function refused(req, url) {
+    const hostHdr = String(req.headers.host || '').toLowerCase();
+    if (loopbackOnly && !LOOPBACK.has(hostHdr.replace(/:\d+$/, ''))) return `unknown host ${hostHdr || '(none)'}`;
+    const origin = req.headers.origin;
+    if (origin != null) {
+      let o = null; try { o = new URL(origin); } catch {}
+      if (!o || o.host.toLowerCase() !== hostHdr) return `cross-origin request from ${origin}`;
+    }
+    // a link or bookmark may still open the app; everything else must come from the app itself (or the CLI)
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none' && (req.method !== 'GET' || url.pathname.startsWith('/api/'))) return `${site} request`;
+    return null;
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const why = refused(req, url);
+    if (why) return json(res, 403, { ok: false, error: `refused: ${why}. Blockout only answers its own tab and the canvas CLI.` });
     const route = routes[`${req.method} ${url.pathname}`];
     try {
       if (route) return await route(req, res, url);
