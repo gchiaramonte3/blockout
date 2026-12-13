@@ -20,6 +20,12 @@ workflow JSON and never talks to ComfyUI.
    the user has not seen. The confirm card (step 4) shows the full prompt for review, then asks; the go
    is its Render answer. Uploading inputs, validating and estimating are free and can happen before.
    Partner models such as Seedance bill Comfy credits even when the graph runs on the user's own machine.
+   Comfy Cloud gates paid runs: the first `submit_workflow` (or `run_template`, `partner_generate`) answers
+   "CONFIRMATION REQUIRED" and runs nothing. The Render press on the confirm card is the user's explicit yes
+   to that spend (the card told them it spends credits and how many), so call again with `confirm: true`
+   straight away. Ask again only if the gate names a figure above the card's Cost row, and then on a
+   `canvas ask` card with the new figure. Never ask in the terminal: while listening the user is in the chat,
+   not watching the terminal, and the job sits there unseen.
 2. **Ask with question cards, not paragraphs.** Whatever you need from the user goes on a `canvas ask`
    card (references/questions.md): one short question at a time, choices they can tap. Chat replies in
    this flow are one or two lines. Never post the plan as a block of text.

@@ -224,6 +224,9 @@ answers arrive as one prompt (`canvas wait` or the Stop hook), marked `ask`. A c
 - The prompt that comes back reads `Answers to "<title>": - <id> (<question>): <answer>`, with image paths for
   image questions; `--json` on `canvas wait` adds `answers: { id: { value | values | text | feedback | images | saved | skipped } }`.
   If the user closes the card the prompt says so (`cancelled`); ask in plain words instead.
+- Claude Code: while a session listens and a tab is open, its AskUserQuestion calls never reach the terminal.
+  The PreToolUse hook (`canvas hook ask`) puts the questions in the chat as a card, waits for the answer and
+  returns it as the tool's result (closed card: treat as no; no answer within ~55 min: the card stays open).
 - Asking marks the prompt it answers done (the turn is the user's). Ask, then end your turn or `canvas wait`.
 
 `canvas progress "title" [--steps "A|B|C"] [--eta seconds] [--note "…"]` puts a progress card in the chat for

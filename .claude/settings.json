@@ -19,6 +19,14 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/bin/canvas.mjs\" hook ask", "timeout": 3600 }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

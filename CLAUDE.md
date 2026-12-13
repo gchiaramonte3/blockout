@@ -5,14 +5,17 @@
 - The `blockout` skill is in `.claude/skills/blockout/`; load it for any canvas work.
 - The `blockout-render` skill (`.claude/skills/blockout-render/`) is the optional ComfyUI render step; load it only
   when the user asks to render a shot.
-- `.claude/settings.json` allows `node bin/canvas.mjs` commands without prompts and installs two hooks:
+- `.claude/settings.json` allows `node bin/canvas.mjs` commands without prompts and installs three hooks:
   - **Stop** → `canvas hook stop`: if the user typed a prompt in the canvas, it blocks the stop and
     gives you that prompt, so you keep working in this same thread. With `canvas listen on` and a tab
     open, it also waits (up to ~55 min) for the next canvas prompt before letting the session idle.
     The user can press Esc in the terminal to interrupt the wait.
   - **UserPromptSubmit** → `canvas hook prompt`: adds any canvas prompts queued while you were busy
     to the context of the user's next terminal message.
-  Both are no-ops when the canvas server is not running.
+  - **PreToolUse (AskUserQuestion)** → `canvas hook ask`: while this session listens and a tab is open, a
+    terminal question goes to the canvas chat as a card instead (the user is watching the canvas, not the
+    terminal) and the user's answer comes back as the tool's result.
+  All three are no-ops when the canvas server is not running.
 - When the user says "listen", "watch the canvas" or "I'll prompt from the canvas", run
   `node bin/canvas.mjs listen on`, reply with one line saying you're listening, and end your turn.
   When they say stop, run `node bin/canvas.mjs listen off`.
@@ -24,7 +27,7 @@
   one message so they run in parallel, following `skills/blockout/references/orchestration.md`.
   Helpers never listen, reply or touch the camera; you keep the canvas chat, camera and final review.
 - Blockout also ships as a Claude Code plugin from this same folder: `.claude-plugin/` (manifest and
-  marketplace), `hooks/hooks.json` (the same two hooks), `bin/canvas` (the `canvas` command on PATH) and the
+  marketplace), `hooks/hooks.json` (the same three hooks), `bin/canvas` (the `canvas` command on PATH) and the
   skill in `skills/`. Keep `hooks/hooks.json` in step with `.claude/settings.json` (npm test checks it). Leave
   `version` out of `.claude-plugin/plugin.json` (npm test checks it): without one, every commit on main is
   an update for installed copies, while a fixed version would hold them on their cached copy.

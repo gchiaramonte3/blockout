@@ -1031,6 +1031,55 @@ const commands = {
     if (!ownsCanvas(st, input)) return; // another session is listening, or this one has nothing to do with the canvas
     if (!hookLock(`${which}-${input.session_id || 'any'}`)) return; // the other copy of this hook is handling it
 
+    if (which === 'ask') {
+      // PreToolUse on AskUserQuestion. While this session listens to the canvas the user is in the Blockout chat,
+      // not the terminal, so a terminal question (a Comfy spend gate, say) would sit there unseen and the job
+      // would stall. Put it in the chat as a question card instead, wait for the answer there, and hand it back
+      // as the tool's result. Without listen mode or an open tab, the question shows in the terminal as usual.
+      if (!st.listen || !st.tabs) return;
+      const reply = (reason) => out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+      const qs = (input.tool_input?.questions || []).filter((q) => q && q.question);
+      if (!qs.length) return;
+      const card = {
+        title: qs.length === 1 && qs[0].header ? String(qs[0].header).slice(0, 80) : 'A question from Claude',
+        questions: qs.slice(0, 12).map((q, i) => {
+          const options = (q.options || []).slice(0, 8).map((o) => (typeof o === 'string' ? { label: o } : { label: o.label, ...(o.description ? { note: o.description } : {}) })).filter((o) => o.label);
+          return { id: `q${i + 1}`, q: String(q.question), ...(options.length ? { options, other: 'Something else', ...(q.multiSelect ? { multi: true } : {}) } : {}) };
+        }),
+      };
+      let asked;
+      try { normalizeAsk(card); asked = await api('POST', '/api/ask', card); } catch { return; } // could not show it: let the terminal ask
+      const others = [];
+      const secs = Number(process.env.CANVAS_ASK_SECONDS || 3300);
+      const slice = Number(process.env.CANVAS_POLL_SLICE || 240);
+      const start = Date.now();
+      let answer = null;
+      while (!answer) {
+        const left = secs - (Date.now() - start) / 1000;
+        if (left <= 0) break;
+        const r = await api('GET', `/api/prompt/next?wait=${Math.ceil(Math.min(left, slice))}`, undefined, { quietFail: true });
+        if (r?.prompt?.ask === asked.id) { answer = r.prompt; break; }
+        if (r?.prompt) { others.push(formatPrompt(r.prompt)); continue; }
+        const now = await api('GET', '/api/status', undefined, { quietFail: true });
+        if (!now) { await new Promise((res) => setTimeout(res, 2000)); continue; } // server restarting: keep waiting
+        if (!now.listen || !ownsCanvas(now, input)) {
+          reply(`Not asked in the terminal: this question went to the Blockout chat as card ${asked.id}, and listen mode was turned off before the user answered. Do not act as if they had answered. Ask again (it will show in the terminal now), or end your turn.${others.length ? `\n\nThe user also sent these from the canvas meanwhile:\n\n${others.join('\n\n')}` : ''}`);
+          return;
+        }
+      }
+      const also = others.length ? `\n\nThe user also sent these from the canvas while the card was open; handle them after this:\n\n${others.join('\n\n')}` : '';
+      if (!answer) {
+        reply(`Not asked in the terminal: Blockout is listening, so this question went to the Blockout chat as card ${asked.id}, and the user has not answered it yet. Do not act as if they had. Tell them in the chat that you are waiting on that card (canvas say "…"), then end your turn: the answer arrives as the next canvas prompt.${also}`);
+        return;
+      }
+      if (answer.cancelled) {
+        reply(`Not asked in the terminal: Blockout is listening, so this question went to the Blockout chat as a card, and the user closed it without answering. Treat that as no: do not go ahead with what you asked about. Say in the chat what you did not do (canvas say --reply ${answer.id} "…").${also}`);
+        return;
+      }
+      reply(`Not asked in the terminal: Blockout is listening, so this question went to the Blockout chat as a card and the user answered it there. These are the user's own answers to exactly the question(s) you asked, so act on them as if they had picked them in the terminal (for a spend confirmation, this is their explicit answer):\n\n${answer.text}\n\nCarry on, then reply in the chat: canvas say --reply ${answer.id} "<one line>".${also}`);
+      return;
+    }
+
     if (which === 'prompt') {
       // UserPromptSubmit: hand over anything queued in the canvas as extra context.
       const got = [];
