@@ -542,7 +542,8 @@ body.has-keycard :is(.curve-pop, .moves-pop) { translate: 0 calc(-8px - var(--ke
 .chat-ask-other { display: flex; align-items: center; gap: 4px; }
 .chat-ask-images { display: flex; flex-direction: column; gap: 6px; outline: none; }
 .chat-ask-tray { display: flex; flex-wrap: wrap; gap: 6px; }
-.chat-ask-tray[hidden], .chat-ask-drop[hidden] { display: none; }
+.chat-ask-tray[hidden], .chat-ask-drop[hidden], .chat-ask-images-note[hidden] { display: none; }
+.chat-ask-images-note { color: var(--cc-text-dim); font-size: 11.5px; line-height: 1.4; }
 .chat-ask-drop { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 12px 10px; border: 1px dashed var(--cc-line-strong); border-radius: var(--cc-radius-lg); cursor: pointer; font-size: 12.5px; }
 .chat-ask-drop svg { width: 14px; height: 14px; color: var(--cc-text-dim); }
 .chat-ask-drop-note { color: var(--cc-text-faint); font-size: 11.5px; }
