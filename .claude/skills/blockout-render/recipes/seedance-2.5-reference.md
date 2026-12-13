@@ -10,7 +10,9 @@ workflow. A paid partner node: it spends Comfy credits on cloud and on a local C
 - **Settings in the example**: 720p, 9:16, 11 seconds for a 10.5 second shot, `generate_audio` on,
   `task_type` reference, watermark off. Duration is whole seconds: round the length of the video (the whole timeline) up, and set the
   trim to the same number (`fill --duration` does both).
-- **Limits**: not recorded here. Before the first render, read the node's options
+- **References**: up to 30 images, 10 videos and 10 audio files (docs.comfy.org, ByteDance2ReferenceNodeV2,
+  2026-12). Seedance 2.0 takes only 9 images.
+- **Limits**: durations, ratios and resolutions are not recorded here. Before the first render, read the node's options
   (`get_node ByteDance2ReferenceNodeV2`, or `comfy nodes show ByteDance2ReferenceNodeV2`) for the allowed
   durations, ratios, resolutions and how many references it takes, and add them to this file's copy in the
   user's recipes folder.

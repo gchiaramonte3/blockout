@@ -5,7 +5,7 @@
 //   { id, q, note?, type: 'choice' | 'text' | 'images' | 'secret' | 'review',
 //     options?: [{ value, label, note? }], multi?, other?,   choice: pick one (or several); other = a free-text option
 //     placeholder?,                                          text
-//     max?,                                                  images: how many (default 4)
+//     max?,                                                  images: how many (default 4, at most 50)
 //     name?,                                                 secret: the name it is saved under (COMFY_API_KEY)
 //     body,                                                  review: a text to read (a prompt, a script). The user
 //                                                            approves it, edits it in place, or writes feedback
@@ -20,6 +20,7 @@ export const SECRET_NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 const TYPES = ['choice', 'text', 'images', 'secret', 'review'];
 const BODY_MAX = 20000;
 const indent = (t) => t.split('\n').map((l) => `  | ${l}`).join('\n');
+const IMAGES_MAX = 50; // the most reference images a model takes (HappyWan 50, Seedance 2.5 30)
 const str = (v, max = 400) => String(v ?? '').trim().slice(0, max);
 
 export function normalizeAsk(input) {
@@ -53,7 +54,7 @@ export function normalizeAsk(input) {
       if (q.multi) out.multi = true;
     }
     if (out.type === 'text' && q.placeholder) out.placeholder = str(q.placeholder, 120);
-    if (out.type === 'images') out.max = Math.max(1, Math.min(8, Number(q.max) || 4));
+    if (out.type === 'images') out.max = Math.max(1, Math.min(IMAGES_MAX, Number(q.max) || 4));
     if (out.type === 'review') {
       out.body = String(q.body ?? '').replace(/\r\n/g, '\n').trim();
       if (!out.body) throw new Error(`question "${out.id}": a review needs the text to show (body, or file with canvas ask)`);

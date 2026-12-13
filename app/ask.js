@@ -112,28 +112,38 @@ export function askCard(m, { answered = null, upload, post, context = () => ({})
     const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true });
     const tray = h('div.chat-ask-tray');
     const cont = h('button.cc-btn.cc-btn--primary.chat-ask-go', { type: 'button' }, 'Continue');
-    const drop = h('button.chat-ask-drop', { type: 'button' }, icon('image'), h('span', {}, `Add image${q.max === 1 ? '' : 's'}`), h('span.chat-ask-drop-note', {}, 'or drop or paste here'));
+    const drop = h('button.chat-ask-drop', { type: 'button' }, icon('image'), h('span', {}, `Add image${q.max === 1 ? '' : 's'}`), h('span.chat-ask-drop-note', {}, q.max > 1 ? `or drop or paste here, up to ${q.max}` : 'or drop or paste here'));
+    const note = h('div.chat-ask-images-note', { role: 'status', hidden: true });
     const paint = () => {
       tray.replaceChildren(...mine.map((t) => h(`div.chat-thumb${t.pending ? '.is-pending' : ''}${t.error ? '.is-error' : ''}`, { title: t.error ? 'Upload failed' : '' },
         h('img', { src: t.url, alt: '' }), t.pending ? h('span.cc-spin') : null,
-        h('button.chat-thumb-x', { type: 'button', title: 'Remove', 'aria-label': 'Remove image', onClick: () => { mine.splice(mine.indexOf(t), 1); paint(); } }, icon('close')))));
+        h('button.chat-thumb-x', { type: 'button', title: 'Remove', 'aria-label': 'Remove image', onClick: () => { mine.splice(mine.indexOf(t), 1); note.hidden = true; paint(); } }, icon('close')))));
       tray.hidden = !mine.length;
       drop.hidden = mine.length >= q.max;
+      if (!mine.length) note.hidden = true;
       cont.disabled = mine.some((t) => t.pending) || !mine.some((t) => t.file);
       onChange();
     };
-    const add = async (files) => {
-      for (const f of [...files].filter((x) => x.type?.startsWith('image/')).slice(0, q.max - mine.length)) {
-        const t = { url: URL.createObjectURL(f), pending: true };
-        mine.push(t); paint();
-        try { t.file = await upload(f); } catch { t.error = true; }
-        t.pending = false; paint();
-      }
+    const add = (files) => {
+      const all = [...files].filter((x) => x.type?.startsWith('image/'));
+      const room = Math.max(0, q.max - mine.length);
+      const take = all.slice(0, room);
+      // never drop images silently: say how many fit and how many were left out
+      const left = all.length - take.length;
+      note.hidden = !left;
+      if (left) note.textContent = `This takes up to ${q.max} image${q.max === 1 ? '' : 's'}. ${take.length ? `Added ${take.length}, left out ${left}` : `Left out ${left}`}: remove one to add another.`;
+      // reserve every slot before uploading, then upload them all at once
+      const ts = take.map((f) => ({ url: URL.createObjectURL(f), pending: true, f }));
+      mine.push(...ts); paint();
+      return Promise.all(ts.map(async (t) => {
+        try { t.file = await upload(t.f); } catch { t.error = true; }
+        delete t.f; t.pending = false; paint();
+      }));
     };
     drop.addEventListener('click', () => file.click());
     file.addEventListener('change', () => { add(file.files); file.value = ''; });
     cont.addEventListener('click', () => next({ images: mine.filter((t) => t.file).map((t) => t.file) }));
-    const zone = h('div.chat-ask-images', { tabindex: -1 }, tray, drop, file);
+    const zone = h('div.chat-ask-images', { tabindex: -1 }, tray, drop, note, file);
     zone.addEventListener('paste', (e) => { const fs_ = [...(e.clipboardData?.files || [])]; if (fs_.length) { e.preventDefault(); e.stopPropagation(); add(fs_); } });
     zone.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop'); } });
     zone.addEventListener('dragleave', () => zone.classList.remove('is-drop'));

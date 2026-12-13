@@ -307,8 +307,11 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   }
   async function addRefs(files) {
     // reserve every slot before the first await, so a capture added meanwhile can't push the prompt past REF_MAX
-    const batch = [...files].filter((x) => /^image\/(png|jpeg|webp)$/.test(x.type)).slice(0, Math.max(0, REF_MAX - refs.length))
+    const all = [...files].filter((x) => /^image\/(png|jpeg|webp)$/.test(x.type));
+    const batch = all.slice(0, Math.max(0, REF_MAX - refs.length))
       .map((f) => ({ f, r: { id: Math.random().toString(36).slice(2), preview: URL.createObjectURL(f), pending: true } }));
+    const left = all.length - batch.length;
+    if (left) toast(`The image prompt holds ${REF_MAX} images. ${batch.length ? `Added ${batch.length}, left` : 'Left'} out ${left}.`, { ms: 3200 });
     if (!batch.length) return;
     refs.push(...batch.map((b) => b.r)); renderRefs();
     for (const { f, r } of batch) {

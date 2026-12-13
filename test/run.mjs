@@ -1138,6 +1138,8 @@ test('canvas ask: a question card goes to the chat, the answers come back as one
   assert.throws(() => normalizeAsk([{ id: 'a', q: 'A?', when: { later: 'x' } }]), /earlier question/);
   const n = normalizeAsk([{ id: 'look', q: 'Look?', options: ['Images', { value: 'words', label: 'Describe it' }] }, { id: 'refs', q: 'Which?', type: 'images', when: { look: 'Images' } }]);
   assert.deepEqual([n.questions[0].type, n.questions[0].options[1].value, n.questions[1].max], ['choice', 'words', 4]);
+  // an images question can take a model's full reference count (Seedance 2.5 takes 30), capped at 50
+  assert.deepEqual([30, 9, 200].map((max) => normalizeAsk([{ id: 'r', q: 'Refs?', type: 'images', max }]).questions[0].max), [30, 9, 50]);
   assert.deepEqual([asked(n.questions[1], { look: { value: 'Images' } }), asked(n.questions[1], { look: { value: 'words' } }), asked(n.questions[1], {})], [true, false, false]);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-ask-'));

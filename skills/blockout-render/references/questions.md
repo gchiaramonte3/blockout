@@ -29,7 +29,7 @@ Start from this and delete what you already know:
     "options": [
       { "value": "images", "label": "Reference images", "note": "A character, a place or a frame to match." },
       { "value": "words", "label": "Describe it", "note": "No images. The prompt carries the look." } ] },
-  { "id": "refs", "q": "Add your reference images", "type": "images", "max": 4,
+  { "id": "refs", "q": "Add your reference images", "type": "images", "max": 30,
     "note": "Name them in the next step if it is not obvious which is which.", "when": { "look": "images" } },
   { "id": "describe", "q": "Describe the look", "type": "text",
     "placeholder": "Who is in it, where, the light, the film look", "when": { "look": "words" } },
@@ -52,6 +52,9 @@ Start from this and delete what you already know:
   a cost to a note only from `estimate_credits`. The answer is `<recipe>:<model>` (fill that recipe with
   `--model <model>`) or a bare `<recipe>` (fill it without `--model`). The script keeps at most 8 choices,
   the most a card shows; whenever it returns 8, add `"other": "Another recipe"` so the user can type any recipe name.
+- `refs`: `max` is how many images the card takes; it tells the user when they add more and leaves the rest out.
+  Keep it at 30 (Seedance 2.5 takes 30 images, HappyWan 50). When the request already names a model with a lower
+  limit (Seedance 2.0: 9), use that model's limit. `fill` adds image slots past the recipe's two.
 - `where`: only when both a cloud and a local runner are connected and settings do not say.
 - `key`: only when the runner you will use needs a key and `canvas secret list` does not show it. The
   cloud MCP and a signed-in `comfy` CLI need none. Use the variable name the tool reads.
