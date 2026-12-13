@@ -62,9 +62,9 @@ export function mountSaves(corner, { viewport }) {
 
   function render(saves) {
     last = saves;
+    if (!saves.some((s) => s.name === armed)) armed = null;
     if (!saves.length) { list.replaceChildren(h('div.scenes-empty', {}, 'No saved versions yet')); return; }
     const cur = current();
-    if (!saves.some((s) => s.name === armed)) armed = null;
     rendering = true;
     list.replaceChildren(...saves.map((s) => {
       const row = h('div.scenes-row', {},

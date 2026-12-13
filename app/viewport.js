@@ -819,7 +819,7 @@ export class Viewport {
       out.push(m.mesh);
       m.model?.traverse((c) => {
         if (!c.isMesh) return;
-        if (c.isSkinnedMesh) c.computeBoundingSphere();
+        if (c.isSkinnedMesh) { c.computeBoundingSphere(); c.computeBoundingBox(); } // both: frame() may have measured another pose
         out.push(c);
       });
     }

@@ -85,7 +85,8 @@ export function glbInfo(buf) {
     for (const c of n.children || []) walk(c, m, depth + 1);
   };
   const scene = j.scenes?.[j.scene ?? 0];
-  const roots = scene?.nodes || nodes.map((_, i) => i).filter((i) => !nodes.some((n) => n.children?.includes(i)));
+  const children = new Set(nodes.flatMap((n) => n.children || []));
+  const roots = scene?.nodes || nodes.map((_, i) => i).filter((i) => !children.has(i));
   for (const r of roots) walk(r, IDENTITY, 0);
   // a file with no nodes placing its meshes is measured as authored
   const placed = [...world].filter(([i]) => nodes[i].mesh != null).map(([i, m]) => ({ mesh: nodes[i].mesh, m: skinMatrix(j, nodes[i].skin, world, acc, bin) || m }));
