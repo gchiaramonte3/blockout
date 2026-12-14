@@ -30,11 +30,12 @@ export function mountSaves(corner, { viewport }) {
   document.body.append(menu);
 
   let last = [];
+  let armed = null, rendering = false; // the save whose trash was clicked once (the next click deletes it)
   function toggle(on = menu.hidden) {
     menu.hidden = !on;
     btn.setActive(on);
     chevron.replaceChildren(icon(on ? 'chevronUp' : 'chevronDown'));
-    if (on) refresh(); else endSave();
+    if (on) { armed = null; refresh(); } else endSave();
   }
   function startSave() {
     saveItem.hidden = true; saveRow.hidden = false;
@@ -61,8 +62,10 @@ export function mountSaves(corner, { viewport }) {
 
   function render(saves) {
     last = saves;
+    if (!saves.some((s) => s.name === armed)) armed = null;
     if (!saves.length) { list.replaceChildren(h('div.scenes-empty', {}, 'No saved versions yet')); return; }
     const cur = current();
+    rendering = true;
     list.replaceChildren(...saves.map((s) => {
       const row = h('div.scenes-row', {},
         h('button.scenes-item', {
@@ -78,15 +81,23 @@ export function mountSaves(corner, { viewport }) {
         type: 'button', title: `Delete "${s.name}"`, 'aria-label': `Delete ${s.name}`,
         onClick: (e) => { e.stopPropagation(); if (row.classList.contains('is-confirm')) remove(s.name); else arm(true); },
       }, icon('trash'), h('span.scenes-del-text', {}, 'Delete'));
-      const arm = (on) => { row.classList.toggle('is-confirm', on); del.title = on ? `Click again to delete "${s.name}"` : `Delete "${s.name}"`; };
+      // armed stays armed when the list redraws under the pointer (an autosave's thumbnail redraws it)
+      const arm = (on) => {
+        if (rendering) return; // the old row's button losing focus as it is replaced
+        armed = on ? s.name : armed === s.name ? null : armed;
+        row.classList.toggle('is-confirm', on); del.title = on ? `Click again to delete "${s.name}"` : `Delete "${s.name}"`;
+      };
       row.addEventListener('pointerleave', () => arm(false));
       del.addEventListener('blur', () => arm(false));
       row.append(del);
+      if (s.name === armed) { row.classList.add('is-confirm'); del.title = `Click again to delete "${s.name}"`; }
       return row;
     }));
+    rendering = false;
   }
 
   async function remove(n) {
+    armed = null;
     const r = await store.post('/api/save/delete', { name: n });
     if (!r.ok) { toast(r.error, { kind: 'error' }); return; }
     toast(r.current ? `Deleted "${n}". The scene stays open; Save as to keep it.` : `Deleted "${n}".`);

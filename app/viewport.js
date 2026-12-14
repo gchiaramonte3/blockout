@@ -741,8 +741,11 @@ export class Viewport {
   /** Point the active camera at an object (or the whole set). */
   frame(id) {
     const box = new THREE.Box3();
-    if (id && this.meshes.get(id)) box.setFromObject(this.meshes.get(id).mesh);
-    else if (this.objects.children.length) box.setFromObject(this.objects);
+    const root = id && this.meshes.get(id) ? this.meshes.get(id).mesh : this.objects.children.length ? this.objects : null;
+    // three caches a skinned mesh's box from the pose it first had (often before its clip posed it): measure it now
+    root?.updateMatrixWorld(true);
+    root?.traverse((c) => { if (c.isSkinnedMesh) { c.skeleton.update(); c.computeBoundingBox(); } });
+    if (root) box.setFromObject(root);
     else box.set(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(2, 2, 2));
     const center = box.getCenter(new THREE.Vector3());
     const radius = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
@@ -816,7 +819,7 @@ export class Viewport {
       out.push(m.mesh);
       m.model?.traverse((c) => {
         if (!c.isMesh) return;
-        if (c.isSkinnedMesh) c.computeBoundingSphere();
+        if (c.isSkinnedMesh) { c.computeBoundingSphere(); c.computeBoundingBox(); } // both: frame() may have measured another pose
         out.push(c);
       });
     }
