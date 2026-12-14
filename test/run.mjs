@@ -342,12 +342,71 @@ test('the Claude Code plugin manifests parse and their hooks run the same CLI as
   assert.ok(market.plugins.some((p) => p.name === plugin.name && p.source === './'));
   for (const a of plugin.agents || []) assert.ok(fs.existsSync(path.join(ROOT, a)), `${a} is missing`);
   const pluginHooks = read('hooks/hooks.json').hooks, repoHooks = read('.claude/settings.json').hooks;
-  for (const ev of ['Stop', 'UserPromptSubmit']) {
+  for (const ev of ['Stop', 'UserPromptSubmit', 'PreToolUse']) {
+    assert.equal(pluginHooks[ev][0].matcher, repoHooks[ev][0].matcher, `${ev} hook matcher differs`);
     const a = pluginHooks[ev][0].hooks[0].command.split('bin/canvas.mjs')[1];
     const b = repoHooks[ev][0].hooks[0].command.split('bin/canvas.mjs')[1];
     assert.equal(a, b, `${ev} hook differs between hooks/hooks.json and .claude/settings.json`);
   }
   assert.ok(fs.statSync(path.join(ROOT, 'bin/canvas')).mode & 0o111, 'bin/canvas must be executable');
+});
+
+test('while listening, a terminal question (AskUserQuestion) goes to the chat as a card and the answer comes back', async () => {
+  const { spawn } = await import('node:child_process');
+  const os = await import('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-askhook-'));
+  const port = 5397;
+  const base = `http://127.0.0.1:${port}`;
+  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const session = `askhook-${process.pid}-${Date.now()}`;
+  const hook = (input, extra = {}) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'hook', 'ask'], { env: { ...process.env, CANVAS_PORT: String(port), CANVAS_POLL_SLICE: '1', ...extra } });
+    let o = ''; p.stdout.on('data', (d) => (o += d)); p.on('close', () => resolve(o.trim() ? JSON.parse(o) : null));
+    p.stdin.end(JSON.stringify({ session_id: session, cwd: dir, hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', ...input }));
+  });
+  const question = { tool_input: { questions: [{ question: 'Spend about 700 credits on the render?', header: 'Spend', multiSelect: false, options: [{ label: 'Yes, render', description: 'Submit it now' }, { label: 'Not yet' }] }] } };
+  const post = async (route, body) => (await fetch(base + route, { method: 'POST', body: JSON.stringify(body) })).json();
+  const lastAsk = () => fs.readFileSync(path.join(dir, '.canvas', 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.kind === 'ask').at(-1);
+  let tab;
+  try {
+    // not listening: the hook stays out of the way and the terminal asks as usual
+    assert.equal(await hook(question), null);
+    await post('/api/listen', { on: true, session });
+    // listening but no tab open: nobody would see a card, so the terminal asks
+    assert.equal(await hook(question), null);
+    tab = http.get(`${base}/api/events?client=fake`, () => {});
+    tab.on('error', () => {});
+    await new Promise((r) => setTimeout(r, 200));
+
+    const pending = hook(question);
+    let ask;
+    for (let i = 0; i < 50 && !ask; i++) { await new Promise((r) => setTimeout(r, 100)); try { ask = lastAsk(); } catch {} }
+    assert.equal(ask.ask.title, 'Spend');
+    assert.deepEqual(ask.ask.questions[0].options.map((o) => [o.label, o.note]), [['Yes, render', 'Submit it now'], ['Not yet', undefined]]);
+    await post('/api/ask/answer', { id: ask.ask.id, answers: { q1: { value: 'Yes, render' } } });
+    const got = (await pending).hookSpecificOutput;
+    assert.equal(got.permissionDecision, 'deny');
+    assert.match(got.permissionDecisionReason, /answered it there/);
+    assert.match(got.permissionDecisionReason, /Yes, render/);
+
+    // closing the card is a no
+    const closed = hook(question);
+    let next;
+    for (let i = 0; i < 50 && (!next || next.ask.id === ask.ask.id); i++) { await new Promise((r) => setTimeout(r, 100)); next = lastAsk(); }
+    await post('/api/ask/answer', { id: next.ask.id, cancelled: true });
+    assert.match((await closed).hookSpecificOutput.permissionDecisionReason, /closed it without answering. Treat that as no/);
+
+    // no answer in time: the card stays open and the agent is told not to go ahead
+    const late = await hook(question, { CANVAS_ASK_SECONDS: '1' });
+    assert.match(late.hookSpecificOutput.permissionDecisionReason, /has not answered it yet. Do not act as if they had/);
+
+    // another session is not the one listening: its terminal asks as usual
+    assert.equal(await hook({ ...question, session_id: 'someone-else' }), null);
+  } finally {
+    tab?.destroy();
+    srv.kill();
+  }
 });
 
 test('the plugin has no fixed version, so installed copies follow main', () => {

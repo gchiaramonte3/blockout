@@ -1,8 +1,11 @@
 {
-  "description": "Blockout: keep the session that ran `canvas listen on` waiting for prompts typed in the canvas. No-ops in every other session and whenever the canvas server is not running.",
+  "description": "Blockout: keep the session that ran `canvas listen on` waiting for prompts typed in the canvas, and send its terminal questions (AskUserQuestion) to the canvas chat as cards. No-ops in every other session and whenever the canvas server is not running.",
   "hooks": {
     "Stop": [
       { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/canvas.mjs\" hook stop", "timeout": 3600 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "AskUserQuestion", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/canvas.mjs\" hook ask", "timeout": 3600 } ] }
     ],
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/canvas.mjs\" hook prompt", "timeout": 15 } ] }

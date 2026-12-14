@@ -358,7 +358,9 @@ How to listen depends on the agent:
 - **Claude Code**: run `canvas listen on`. The Stop hook (from the plugin, or `.claude/settings.json` in a
   checkout) then keeps this session waiting for the next canvas prompt each time you finish, and hands it to you as a new
   instruction in the same thread. `canvas listen off` stops it. The UserPromptSubmit hook also passes
-  along prompts queued while you were busy. Without hooks, run `canvas wait` as a background command
+  along prompts queued while you were busy, and while you listen the PreToolUse hook sends any terminal
+  question (AskUserQuestion) to the chat as a card and hands back the user's answer, since they are not
+  watching the terminal. Still ask with `canvas ask` yourself: it does more. Without hooks, run `canvas wait` as a background command
   and handle its output when it completes, then start it again.
 - **Codex** (or any agent without hooks): loop `canvas wait --timeout 600`; after handling a prompt,
   call `canvas wait` again. If it times out, run it again unless the user told you to stop.
