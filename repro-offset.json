@@ -1,0 +1,12 @@
+[
+  {"op":"clear","keys":true},
+  {"op":"env","grid":false,"ground":true,"sun":[-7,10,5.5]},
+  {"op":"add","type":"arch","name":"study-arch","w":0.095,"h":0.1,"d":0.029,"t":0.0175,"position":[54.982,0,-0.02]},
+  {"op":"add","type":"stairs","name":"study-steps","w":0.036,"h":0.067,"d":0.079,"steps":6,"position":[54.9165,0,0.005]},
+  {"op":"add","type":"cylinder","name":"study-pedestal","r":0.023,"h":0.024,"position":[55.064,0,-0.009],"color":"#748b97"},
+  {"op":"add","type":"sphere","name":"study-ball","r":0.019,"position":[55.064,0.024,-0.009],"color":"#c46844"},
+  {"op":"add","type":"sphere","name":"study-marble","r":0.012,"position":[54.969,0,0.041],"color":"#c46844"},
+  {"op":"key.add","t":0,"position":[54.87,0.201,0.255],"target":[55.006,0.042,0.001],"fov":37,"ease":"easeInOut"},
+  {"op":"key.add","t":3,"position":[55.027,0.32,0.121],"target":[55.006,0.042,0.001],"fov":37},
+  {"op":"timeline","duration":3,"fps":24}
+]
